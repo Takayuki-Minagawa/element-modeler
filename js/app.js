@@ -166,7 +166,9 @@ const ui = new UI(state, {
   onBeforePlacementChange() { toolManager?.cancelPlacement(); },
   onToolChange() { activatePlanInput(); },
   onSnapToggle(enabled) {
-    if (!enabled) canvas2d.snapIndicator = null;
+    if (!enabled || (state.settings.snapMidpoint === false && canvas2d.snapIndicator?.kind === 'midpoint')) {
+      canvas2d.snapIndicator = null;
+    }
     update();
   },
   onGridChange() { update(); },
@@ -421,6 +423,7 @@ tab3d.addEventListener('click', async () => {
   tab3d.setAttribute('aria-pressed', 'true');
   canvasEl.hidden = true;
   toolManager.cancelPan({ releaseSpace: true });
+  canvas2d.snapIndicator = null;
   planNavigation.setVisible(false);
   canvas2d.setActive(false);
   viewerContainer.hidden = false;

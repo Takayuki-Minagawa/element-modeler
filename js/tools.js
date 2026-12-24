@@ -233,6 +233,9 @@ export class ToolManager {
   }
 
   _getSnapResult(e, options = {}) {
+    if (this._eventSnap?.event === e && !Object.keys(options).length) {
+      return this._eventSnap.result;
+    }
     const world = this._getWorldPos(e);
     if (e.shiftKey && this._memberStart && this.state.currentTool === 'member') {
       const p = this._constrainAngle(this._memberStart, world);
@@ -302,6 +305,7 @@ export class ToolManager {
       this._panStart = { x: sx, y: sy };
       this._panButton = e.button;
       this._panViaSpace = e.button === 0 && this._spaceDown && !this.panMode;
+      this.canvas2d.snapIndicator = null;
       this._updatePanCursor();
       e.preventDefault();
       return;
@@ -357,24 +361,29 @@ export class ToolManager {
     if (tool !== 'select') {
       if (this.state.settings.snap) {
         const resolved = this._getSnapResult(e);
+        this._eventSnap = { event: e, result: resolved };
         this.canvas2d.snapIndicator = resolved.kind === 'free' ? null : resolved;
       } else {
         this.canvas2d.snapIndicator = null;
       }
     }
 
-    if (tool === 'splitPoint') {
-      this._splitPointMove(e);
-    } else if (tool === 'select') {
-      this._selectMove(e);
-    } else if (tool === 'member') {
-      this._memberMove(e);
-    } else if (tool === 'surface') {
-      this._surfaceMove(e);
-    } else if (tool === 'load') {
-      this._loadMove(e);
-    } else if (tool === 'measure') {
-      this._measureMove(e);
+    try {
+      if (tool === 'splitPoint') {
+        this._splitPointMove(e);
+      } else if (tool === 'select') {
+        this._selectMove(e);
+      } else if (tool === 'member') {
+        this._memberMove(e);
+      } else if (tool === 'surface') {
+        this._surfaceMove(e);
+      } else if (tool === 'load') {
+        this._loadMove(e);
+      } else if (tool === 'measure') {
+        this._measureMove(e);
+      }
+    } finally {
+      this._eventSnap = null;
     }
 
     const world = this._getWorldPos(e);
@@ -408,6 +417,7 @@ export class ToolManager {
       if (this.canvas2d?.canvas?.hidden || e.target?.closest?.('button, a[href], [role="button"]') ||
           e.ctrlKey || e.metaKey || e.altKey) return;
       this._spaceDown = true;
+      if (this.canvas2d) this.canvas2d.snapIndicator = null;
       this._updatePanCursor();
       e.preventDefault();
     }
@@ -436,6 +446,7 @@ export class ToolManager {
         this._measureStart = null;
         this.canvas2d.preview = null;
         this.canvas2d.measure = null;
+        this.canvas2d.snapIndicator = null;
         this.onUpdate();
       } else {
         this.state.clearSelection();
@@ -649,6 +660,10 @@ export class ToolManager {
     this.canvas2d.preview = point
       ? { mode: 'point', x: point.x, y: point.y, label: t('splitAtPointHint') }
       : null;
+    if (!point || (this.canvas2d.snapIndicator &&
+        Math.hypot(this.canvas2d.snapIndicator.x - point.x, this.canvas2d.snapIndicator.y - point.y) > 1)) {
+      this.canvas2d.snapIndicator = null;
+    }
     this.onUpdate();
   }
 

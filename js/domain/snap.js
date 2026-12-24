@@ -20,7 +20,8 @@ export function findNearestMidpoint(worldX, worldY, segments, tolerance) {
     if (!seg) continue;
     const dx = seg.x2 - seg.x1;
     const dy = seg.y2 - seg.y1;
-    if (Math.hypot(dx, dy) < 1) continue;
+    const len = Math.hypot(dx, dy);
+    if (!Number.isFinite(len) || len < 1) continue;
     const mx = (seg.x1 + seg.x2) / 2;
     const my = (seg.y1 + seg.y2) / 2;
     const dist = Math.hypot(mx - worldX, my - worldY);
@@ -54,10 +55,12 @@ export function resolveSnapPoint({
     return { x: midpointHit.x, y: midpointHit.y, kind: 'midpoint', memberId: midpointHit.memberId };
   }
   const grid = snapToGrid(x, y, gridSize);
-  if (axisX !== null || axisY !== null) {
+  const hasAxisX = axisX !== null && axisX !== undefined;
+  const hasAxisY = axisY !== null && axisY !== undefined;
+  if (hasAxisX || hasAxisY) {
     return {
-      x: axisX !== null ? axisX : grid.x,
-      y: axisY !== null ? axisY : grid.y,
+      x: hasAxisX ? axisX : grid.x,
+      y: hasAxisY ? axisY : grid.y,
       kind: 'axis',
     };
   }

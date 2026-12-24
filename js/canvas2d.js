@@ -410,7 +410,8 @@ export class Canvas2D {
     ctx.strokeStyle = color;
     ctx.stroke();
     if (label && this.state.settings.showPlacementLabels !== false) {
-      this._drawPreviewLabel(ctx, label, p.x + 10, p.y - 10, color);
+      const labelY = this.preview?.label ? p.y + 22 : p.y - 10;
+      this._drawPreviewLabel(ctx, label, p.x + 10, labelY, color);
     }
     ctx.restore();
   }

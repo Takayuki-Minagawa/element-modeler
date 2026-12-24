@@ -197,7 +197,9 @@ export function snapToAxisCoord(value, dir, state, tolerance) {
 }
 
 export function resolveSnap(worldX, worldY, state, camera, options = {}) {
-  if (!state.settings.snap) return { x: worldX, y: worldY, kind: 'free' };
+  if (!state.settings.snap || !Number.isFinite(camera?.scale) || camera.scale <= 0) {
+    return { x: worldX, y: worldY, kind: 'free' };
+  }
 
   const tolerance = 10 / camera.scale; // ~10 screen pixels in world mm
   const nodeHit = snapToNode(worldX, worldY, state, tolerance);

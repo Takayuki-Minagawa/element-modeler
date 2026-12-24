@@ -225,15 +225,25 @@ export const selectionTool = {
       return;
     }
 
-    const snapOptions = this._dragTarget.type === 'node'
-      ? { excludeNodeIds: new Set([this._dragTarget.id]) }
-      : this._dragTarget.type === 'member'
-        ? { excludeMemberIds: new Set([this._dragTarget.id]) }
-        : {};
-    const snapped = resolveSnap(world.x, world.y, this.state, this.canvas2d.camera, snapOptions);
-    this.canvas2d.snapIndicator = (
-      this._dragTarget.type !== 'group' && this.state.settings.snap && snapped.kind !== 'free'
-    ) ? snapped : null;
+    let snapped = null;
+    if (this._dragTarget.type === 'group') {
+      this.canvas2d.snapIndicator = null;
+    } else {
+      const snapOptions = {};
+      if (this._dragTarget.type === 'node') {
+        snapOptions.excludeNodeIds = new Set([this._dragTarget.id]);
+      } else if (this._dragTarget.type === 'member') {
+        const dragged = this.state.getMember(this._dragTarget.id);
+        snapOptions.excludeMemberIds = new Set([this._dragTarget.id]);
+        if (dragged) {
+          snapOptions.excludeNodeIds = new Set([dragged.startNodeId, dragged.endNodeId]);
+        }
+      }
+      snapped = resolveSnap(world.x, world.y, this.state, this.canvas2d.camera, snapOptions);
+      this.canvas2d.snapIndicator = (this.state.settings.snap && snapped.kind !== 'free')
+        ? snapped
+        : null;
+    }
 
     if (this._dragTarget.type === 'node') {
       previewNode(this, this._dragTarget.id, { x: snapped.x, y: snapped.y });
