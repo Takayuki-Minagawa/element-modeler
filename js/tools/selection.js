@@ -1,6 +1,6 @@
 import { beginDrag, finishDrag, previewNode } from './drag-edit.js';
 
-import { applySnap } from '../grid.js';
+import { resolveSnap } from '../grid.js';
 import { memberIdsInMarquee } from '../domain/marquee-selection.js';
 import { allSelectableMemberIds, connectedMemberIds, invertedMemberIds } from '../domain/member-selection.js';
 import { createNodePool } from '../analysis-export.js';
@@ -194,6 +194,7 @@ export const selectionTool = {
 
   _selectMove(e) {
     if (this._marqueeStart) {
+      this.canvas2d.snapIndicator = null;
       const world = this._getWorldPos(e);
       this.canvas2d.marquee = {
         x1: this._marqueeStart.x,
@@ -205,7 +206,10 @@ export const selectionTool = {
       return;
     }
 
-    if (!this._dragTarget || !this._dragStartPos) return;
+    if (!this._dragTarget || !this._dragStartPos) {
+      this.canvas2d.snapIndicator = null;
+      return;
+    }
 
     const world = this._getWorldPos(e);
     const dx = world.x - this._dragStartPos.x;
@@ -216,9 +220,30 @@ export const selectionTool = {
       beginDrag(this);
     }
 
-    if (!this._isDragging) return;
+    if (!this._isDragging) {
+      this.canvas2d.snapIndicator = null;
+      return;
+    }
 
-    const snapped = applySnap(world.x, world.y, this.state, this.canvas2d.camera);
+    let snapped = null;
+    if (this._dragTarget.type === 'group') {
+      this.canvas2d.snapIndicator = null;
+    } else {
+      const snapOptions = {};
+      if (this._dragTarget.type === 'node') {
+        snapOptions.excludeNodeIds = new Set([this._dragTarget.id]);
+      } else if (this._dragTarget.type === 'member') {
+        const dragged = this.state.getMember(this._dragTarget.id);
+        snapOptions.excludeMemberIds = new Set([this._dragTarget.id]);
+        if (dragged) {
+          snapOptions.excludeNodeIds = new Set([dragged.startNodeId, dragged.endNodeId]);
+        }
+      }
+      snapped = resolveSnap(world.x, world.y, this.state, this.canvas2d.camera, snapOptions);
+      this.canvas2d.snapIndicator = (this.state.settings.snap && snapped.kind !== 'free')
+        ? snapped
+        : null;
+    }
 
     if (this._dragTarget.type === 'node') {
       previewNode(this, this._dragTarget.id, { x: snapped.x, y: snapped.y });
@@ -259,6 +284,7 @@ export const selectionTool = {
     this._dragTarget = null;
     this._isDragging = false;
     this._dragStartPos = null;
+    this.canvas2d.snapIndicator = null;
     this.onUpdate();
   },
 

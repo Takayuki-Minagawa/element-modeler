@@ -6,6 +6,7 @@ import { clampPlanScale } from './plan-camera.js';
 import { marqueeSelectionMode } from './domain/marquee-selection.js';
 import { RenderIndex, selectedElements, displayStamp } from './render/model-index.js';
 import { cssVar } from './dom-utils.js';
+import { t } from './i18n.js';
 import {
   resolveMemberColor,
   resolveSurfaceColor,
@@ -46,7 +47,7 @@ export class Canvas2D {
     this.stats = { frames: 0 };
     // Legacy tools assign these before onUpdate, and sometimes mutate a field
     // in place. Assignments and input events both invalidate the next frame.
-    for (const key of ['preview', 'measure', 'marquee']) {
+    for (const key of ['preview', 'measure', 'marquee', 'snapIndicator']) {
       let value = null;
       Object.defineProperty(this, key, {
         get: () => value,
@@ -72,6 +73,7 @@ export class Canvas2D {
     this.preview = null; // { ... , mode: 'line'|'rect'|'polyline'|'point' }
     this.marquee = null; // { x1, y1, x2, y2 } world coords (rect selection)
     this.measure = null; // { x1, y1, x2, y2, done } world coords
+    this.snapIndicator = null; // { x, y, kind: 'node'|'midpoint'|'axis'|'grid' }
 
     this._resizeObserver = new ResizeObserver(() => this.resize());
     this._resizeObserver.observe(this.canvas.parentElement);
@@ -163,7 +165,7 @@ export class Canvas2D {
     const indexed = this._index.update(this.state, force);
     const selection = selectedElements(this.state);
     const stamp = JSON.stringify([displayStamp(this.state), [...selection.keys()], this.camera,
-      this.preview, this.measure, this.marquee]);
+      this.preview, this.measure, this.marquee, this.snapIndicator]);
     // PNG export needs a current bitmap even when the view is inactive/hidden.
     // A forced synchronous draw bypasses caches without activating the view or
     // requesting a frame; normal idle calls still do no canvas work.
@@ -205,6 +207,7 @@ export class Canvas2D {
     this._drawPreview(ctx, previewColor);
     this._drawMarquee(ctx, previewColor);
     this._drawMeasure(ctx, previewColor);
+    this._drawSnapIndicator(ctx, previewColor);
   }
 
   // Imported DXF underlay: thin halftone strokes beneath the model.
@@ -348,6 +351,68 @@ export class Canvas2D {
     const len = Math.round(Math.hypot(dx, dy));
     const label = `L=${len}  dX=${dx}  dY=${dy}`;
     this._drawPreviewLabel(ctx, label, (p1.x + p2.x) / 2 + 8, (p1.y + p2.y) / 2 - 8, previewColor);
+    ctx.restore();
+  }
+
+  _drawSnapIndicator(ctx, previewColor) {
+    const indicator = this.snapIndicator;
+    if (!indicator || indicator.kind === 'free') return;
+    if (!Number.isFinite(indicator.x) || !Number.isFinite(indicator.y)) return;
+    const p = this.worldToScreen(indicator.x, indicator.y);
+    const kind = indicator.kind;
+
+    ctx.save();
+    if (kind === 'grid') {
+      const r = 4;
+      ctx.strokeStyle = previewColor || '#89b4fa';
+      ctx.globalAlpha *= 0.65;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(p.x - r, p.y);
+      ctx.lineTo(p.x + r, p.y);
+      ctx.moveTo(p.x, p.y - r);
+      ctx.lineTo(p.x, p.y + r);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    let color = '#22c55e';
+    let label = '';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    if (kind === 'node') {
+      color = cssVar('--snap-node') || '#22c55e';
+      label = t('snapKindNode');
+      const half = 5;
+      ctx.rect(p.x - half, p.y - half, half * 2, half * 2);
+    } else if (kind === 'midpoint') {
+      color = cssVar('--snap-midpoint') || '#f59e0b';
+      label = t('snapKindMidpoint');
+      const r = 6.5;
+      ctx.moveTo(p.x, p.y - r);
+      ctx.lineTo(p.x + r * Math.cos(Math.PI / 6), p.y + r * Math.sin(Math.PI / 6));
+      ctx.lineTo(p.x - r * Math.cos(Math.PI / 6), p.y + r * Math.sin(Math.PI / 6));
+      ctx.closePath();
+    } else if (kind === 'axis') {
+      color = cssVar('--snap-axis') || '#c084fc';
+      label = t('snapKindAxis');
+      const r = 6;
+      ctx.moveTo(p.x, p.y - r);
+      ctx.lineTo(p.x + r, p.y);
+      ctx.lineTo(p.x, p.y + r);
+      ctx.lineTo(p.x - r, p.y);
+      ctx.closePath();
+    } else {
+      ctx.restore();
+      return;
+    }
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    if (label && this.state.settings.showPlacementLabels !== false) {
+      const labelY = this.preview?.label ? p.y + 22 : p.y - 10;
+      this._drawPreviewLabel(ctx, label, p.x + 10, labelY, color);
+    }
     ctx.restore();
   }
 

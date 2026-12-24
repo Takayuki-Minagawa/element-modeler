@@ -28,6 +28,9 @@
   --hover-bg: rgba(137, 180, 250, 0.1);
   --axis-color: #c084fc;
   --underlay-color: #7a7a8a;
+  --snap-node: #22c55e;
+  --snap-midpoint: #f59e0b;
+  --snap-axis: #c084fc;
 }
 
 [data-theme="light"] {
@@ -53,6 +56,9 @@
   --hover-bg: rgba(37, 99, 235, 0.08);
   --axis-color: #9333ea;
   --underlay-color: #8a8a9a;
+  --snap-node: #16a34a;
+  --snap-midpoint: #d97706;
+  --snap-axis: #9333ea;
 }
 
 html, body {

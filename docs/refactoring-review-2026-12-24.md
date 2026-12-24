@@ -53,3 +53,18 @@ Apple Silicon macOS / Node.js 環境で各条件 5 回測定した中央値（`m
 - `npm run check`: JavaScript テスト・Python core・バージョン整合・ESLint / HTMLHint / Stylelint をローカル実行。
 - `npx playwright test tests/e2e/member-batch-ops.spec.js`: Chromium / Firefox / WebKit で一括材端条件・向き反転・Undo/Redo を検証。
 - GitHub Actions は利用制限のため実行しない。
+
+## 追補（Loop 2）: 純粋スナップドメイン + 中点スナップ + 2Dスナップ記号
+
+- `js/grid.js` からスナップ座標計算（`snapToGrid`, `findNearestMidpoint`, `resolveSnapPoint`）を純粋モジュール `js/domain/snap.js` へ抽出。
+- スナップ優先順位は `端点（Node） > 中点（Midpoint） > 通り芯（Axis） > グリッド（Grid）`。
+  - 柱・非表示部材・長さ1 mm未満の線材は中点スナップの対象外。
+  - 節点/部材ドラッグ中は移動中の自身（節点に接続する部材、および部材本体と両端節点に接続する隣接部材）を中点候補から除外する。
+- `settings.snapMidpoint` を追加（既定値 `true`、旧CADデータ読込時は `true`、明示的な `false` は保存・復元）。
+- `applySnap()` の戻り値形式（`{ x, y }` または `{ x, y, nodeId }`）は後方互換を維持し、スナップ種別（`kind`）と対象ID（`memberId`）は `resolveSnap()` で返す。
+- 2Dキャンバス上にテーマ対応のスナップ記号（端点=四角、中点=三角、通り芯=ひし形、グリッド=十字）とラベル（配置ラベル設定に連動、プレビューラベル表示時は重なり防止のため下側へオフセット）を表示し、`mouseleave` / パン開始 / Space / Esc / ドラッグ終了 / 3D切替 / スナップOFF（中点OFF時は中点指標）で消去する。
+
+### 検証（Loop 2）
+
+- `npm run check`: `test/snap.test.js` を含む全ローカル検証を実行。
+- `npx playwright test tests/e2e/snap-midpoint.spec.js tests/e2e/member-batch-ops.spec.js`: Chromium / Firefox / WebKit で中点スナップ・トグル・指標消去と回帰がないことを確認。

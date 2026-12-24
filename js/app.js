@@ -165,7 +165,12 @@ function getIntermediateColumnLevels(member) {
 const ui = new UI(state, {
   onBeforePlacementChange() { toolManager?.cancelPlacement(); },
   onToolChange() { activatePlanInput(); },
-  onSnapToggle() { update(); },
+  onSnapToggle(enabled) {
+    if (!enabled || (state.settings.snapMidpoint === false && canvas2d.snapIndicator?.kind === 'midpoint')) {
+      canvas2d.snapIndicator = null;
+    }
+    update();
+  },
   onGridChange() { update(); },
   onLayerChange() { activatePlanInput(); },
   onPropertyChange() { update(); },
@@ -418,6 +423,7 @@ tab3d.addEventListener('click', async () => {
   tab3d.setAttribute('aria-pressed', 'true');
   canvasEl.hidden = true;
   toolManager.cancelPan({ releaseSpace: true });
+  canvas2d.snapIndicator = null;
   planNavigation.setVisible(false);
   canvas2d.setActive(false);
   viewerContainer.hidden = false;
@@ -592,6 +598,8 @@ document.getElementById('btn-import-trigger').addEventListener('click', () => {
 // replacement (file import, autosave restore, sample load).
 function syncSettingsControls() {
   document.getElementById('chk-snap').checked = state.settings.snap;
+  const chkSnapMidpoint = document.getElementById('chk-snap-midpoint');
+  if (chkSnapMidpoint) chkSnapMidpoint.checked = state.settings.snapMidpoint !== false;
   document.getElementById('chk-show-supports').checked = state.settings.showSupports !== false;
   document.getElementById('chk-wide-pick').checked = !!state.settings.widePick;
   document.getElementById('sel-grid').value = String(state.settings.gridSize);

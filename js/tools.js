@@ -11,7 +11,7 @@ import { supportTool } from './tools/support.js';
 
 import { MEMBER_SPLIT_TOLERANCE_MM, PICK_TOLERANCE_PX, WIDE_PICK_TOLERANCE_PX } from './constants.js';
 import { segmentParameter } from './geometry-utils.js';
-import { applySnap } from './grid.js';
+import { resolveSnap } from './grid.js';
 import { t } from './i18n.js';
 
 function projectSplitPointTarget(member) {
@@ -135,6 +135,7 @@ export class ToolManager {
     this._splitPointMemberId = null;
     this._splitPointPreviousTool = null;
     this.canvas2d.preview = null;
+    this.canvas2d.snapIndicator = null;
     if (restoreTool && this.state.currentTool === 'splitPoint') {
       this.state.currentTool = previousTool;
     }
@@ -161,6 +162,7 @@ export class ToolManager {
     this._isDragging = false;
     this._marqueeStart = null;
     this.canvas2d.marquee = null;
+    this.canvas2d.snapIndicator = null;
     this.onUpdate();
     return true;
   }
@@ -169,7 +171,10 @@ export class ToolManager {
   setPanMode(active) {
     this.cancelPan();
     this.panMode = Boolean(active);
-    if (this.panMode) this.cancelDrag();
+    if (this.panMode) {
+      this.canvas2d.snapIndicator = null;
+      this.cancelDrag();
+    }
     this._updatePanCursor();
     this.callbacks?.onPanModeChange?.(this.panMode);
   }
@@ -197,6 +202,9 @@ export class ToolManager {
     el.addEventListener('mouseup', e => this._onMouseUp(e));
     el.addEventListener('wheel', e => this._onWheel(e), { passive: false });
     el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('mouseleave', () => {
+      if (this.canvas2d.snapIndicator) this.canvas2d.snapIndicator = null;
+    });
 
     window.addEventListener('keydown', e => this._onKeyDown(e));
     window.addEventListener('keyup', e => this._onKeyUp(e));
@@ -224,12 +232,24 @@ export class ToolManager {
     return this.canvas2d.screenToWorld(sx, sy);
   }
 
-  _getSnappedPos(e) {
-    const world = this._getWorldPos(e);
-    if (e.shiftKey && this._memberStart) {
-      return this._constrainAngle(this._memberStart, world);
+  _getSnapResult(e, options = {}) {
+    if (this._eventSnap?.event === e && !Object.keys(options).length) {
+      return this._eventSnap.result;
     }
-    return applySnap(world.x, world.y, this.state, this.canvas2d.camera);
+    const world = this._getWorldPos(e);
+    if (e.shiftKey && this._memberStart && this.state.currentTool === 'member') {
+      const p = this._constrainAngle(this._memberStart, world);
+      return { x: p.x, y: p.y, kind: 'free' };
+    }
+    return resolveSnap(world.x, world.y, this.state, this.canvas2d.camera, options);
+  }
+
+  _getSnappedPos(e) {
+    const resolved = this._getSnapResult(e);
+    if (resolved.nodeId !== undefined) {
+      return { x: resolved.x, y: resolved.y, nodeId: resolved.nodeId };
+    }
+    return { x: resolved.x, y: resolved.y };
   }
 
   // Pick tolerance in world units (mm), derived from a screen-px tolerance.
@@ -285,6 +305,7 @@ export class ToolManager {
       this._panStart = { x: sx, y: sy };
       this._panButton = e.button;
       this._panViaSpace = e.button === 0 && this._spaceDown && !this.panMode;
+      this.canvas2d.snapIndicator = null;
       this._updatePanCursor();
       e.preventDefault();
       return;
@@ -330,22 +351,39 @@ export class ToolManager {
       return;
     }
 
-    if (this.panMode || this._spaceDown) return;
+    if (this.panMode || this._spaceDown) {
+      this.canvas2d.snapIndicator = null;
+      return;
+    }
 
     const tool = this.state.currentTool;
 
-    if (tool === 'splitPoint') {
-      this._splitPointMove(e);
-    } else if (tool === 'select') {
-      this._selectMove(e);
-    } else if (tool === 'member') {
-      this._memberMove(e);
-    } else if (tool === 'surface') {
-      this._surfaceMove(e);
-    } else if (tool === 'load') {
-      this._loadMove(e);
-    } else if (tool === 'measure') {
-      this._measureMove(e);
+    if (tool !== 'select') {
+      if (this.state.settings.snap) {
+        const resolved = this._getSnapResult(e);
+        this._eventSnap = { event: e, result: resolved };
+        this.canvas2d.snapIndicator = resolved.kind === 'free' ? null : resolved;
+      } else {
+        this.canvas2d.snapIndicator = null;
+      }
+    }
+
+    try {
+      if (tool === 'splitPoint') {
+        this._splitPointMove(e);
+      } else if (tool === 'select') {
+        this._selectMove(e);
+      } else if (tool === 'member') {
+        this._memberMove(e);
+      } else if (tool === 'surface') {
+        this._surfaceMove(e);
+      } else if (tool === 'load') {
+        this._loadMove(e);
+      } else if (tool === 'measure') {
+        this._measureMove(e);
+      }
+    } finally {
+      this._eventSnap = null;
     }
 
     const world = this._getWorldPos(e);
@@ -379,6 +417,7 @@ export class ToolManager {
       if (this.canvas2d?.canvas?.hidden || e.target?.closest?.('button, a[href], [role="button"]') ||
           e.ctrlKey || e.metaKey || e.altKey) return;
       this._spaceDown = true;
+      if (this.canvas2d) this.canvas2d.snapIndicator = null;
       this._updatePanCursor();
       e.preventDefault();
     }
@@ -407,6 +446,7 @@ export class ToolManager {
         this._measureStart = null;
         this.canvas2d.preview = null;
         this.canvas2d.measure = null;
+        this.canvas2d.snapIndicator = null;
         this.onUpdate();
       } else {
         this.state.clearSelection();
@@ -456,6 +496,7 @@ export class ToolManager {
     this._measureStart = null;
     this.canvas2d.preview = null;
     this.canvas2d.measure = null;
+    this.canvas2d.snapIndicator = null;
   }
 
   // Public input path for the coordinate form; never fabricates mouse events.
@@ -619,6 +660,10 @@ export class ToolManager {
     this.canvas2d.preview = point
       ? { mode: 'point', x: point.x, y: point.y, label: t('splitAtPointHint') }
       : null;
+    if (!point || (this.canvas2d.snapIndicator &&
+        Math.hypot(this.canvas2d.snapIndicator.x - point.x, this.canvas2d.snapIndicator.y - point.y) > 1)) {
+      this.canvas2d.snapIndicator = null;
+    }
     this.onUpdate();
   }
 

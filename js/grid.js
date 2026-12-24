@@ -2,6 +2,9 @@
 
 import { AXIS_SNAP_TOLERANCE_PX } from './constants.js';
 import { cssVar } from './dom-utils.js';
+import { findNearestMidpoint, resolveSnapPoint, snapToGrid } from './domain/snap.js';
+
+export { snapToGrid };
 
 // Origin legend layout (bottom-left corner), in screen px
 const LEGEND_MARGIN = 20;
@@ -152,17 +155,28 @@ function drawOriginLegend(ctx, canvasH) {
   ctx.fillText('Y', originRefX - LEGEND_LABEL_NUDGE, originRefY - LEGEND_LABEL_OFFSET);
 }
 
-export function snapToGrid(x, y, gridSize) {
-  return {
-    x: Math.round(x / gridSize) * gridSize,
-    y: Math.round(y / gridSize) * gridSize,
-  };
-}
-
 export function snapToNode(x, y, state, tolerance) {
   const node = state.findNodeAt(x, y, tolerance);
   if (node) return { x: node.x, y: node.y, nodeId: node.id };
   return null;
+}
+
+export function snapToMidpoint(x, y, state, tolerance, options = {}) {
+  if (state.settings.snapMidpoint === false) return null;
+  const excludeMemberIds = options.excludeMemberIds || null;
+  const excludeNodeIds = options.excludeNodeIds || null;
+  const segments = [];
+  for (const member of state.members || []) {
+    if (member.type === 'column') continue;
+    if (!state.isMemberVisible(member, '2d')) continue;
+    if (excludeMemberIds?.has(member.id)) continue;
+    if (excludeNodeIds?.has(member.startNodeId) || excludeNodeIds?.has(member.endNodeId)) continue;
+    const n1 = state.getNode(member.startNodeId);
+    const n2 = state.getNode(member.endNodeId);
+    if (!n1 || !n2) continue;
+    segments.push({ id: member.id, x1: n1.x, y1: n1.y, x2: n2.x, y2: n2.y });
+  }
+  return findNearestMidpoint(x, y, segments, tolerance);
 }
 
 // Nearest axis (通り芯) coordinate for one plan direction within tolerance,
@@ -182,22 +196,37 @@ export function snapToAxisCoord(value, dir, state, tolerance) {
   return best;
 }
 
-export function applySnap(worldX, worldY, state, camera) {
-  if (!state.settings.snap) return { x: worldX, y: worldY };
+export function resolveSnap(worldX, worldY, state, camera, options = {}) {
+  if (!state.settings.snap || !Number.isFinite(camera?.scale) || camera.scale <= 0) {
+    return { x: worldX, y: worldY, kind: 'free' };
+  }
 
   const tolerance = 10 / camera.scale; // ~10 screen pixels in world mm
-
-  const nodeSnap = snapToNode(worldX, worldY, state, tolerance);
-  if (nodeSnap) return nodeSnap;
+  const nodeHit = snapToNode(worldX, worldY, state, tolerance);
+  const midpointHit = nodeHit ? null : snapToMidpoint(worldX, worldY, state, tolerance, options);
 
   // Axis lines snap per coordinate, so axis intersections snap naturally;
   // the other coordinate falls back to the grid.
   const axisTolerance = AXIS_SNAP_TOLERANCE_PX / camera.scale;
-  const axisX = snapToAxisCoord(worldX, 'x', state, axisTolerance);
-  const axisY = snapToAxisCoord(worldY, 'y', state, axisTolerance);
-  const grid = snapToGrid(worldX, worldY, state.settings.gridSize);
-  return {
-    x: axisX !== null ? axisX : grid.x,
-    y: axisY !== null ? axisY : grid.y,
-  };
+  const axisX = (nodeHit || midpointHit) ? null : snapToAxisCoord(worldX, 'x', state, axisTolerance);
+  const axisY = (nodeHit || midpointHit) ? null : snapToAxisCoord(worldY, 'y', state, axisTolerance);
+
+  return resolveSnapPoint({
+    x: worldX,
+    y: worldY,
+    snap: true,
+    gridSize: state.settings.gridSize,
+    nodeHit,
+    midpointHit,
+    axisX,
+    axisY,
+  });
+}
+
+export function applySnap(worldX, worldY, state, camera, options = {}) {
+  const resolved = resolveSnap(worldX, worldY, state, camera, options);
+  if (resolved.nodeId !== undefined) {
+    return { x: resolved.x, y: resolved.y, nodeId: resolved.nodeId };
+  }
+  return { x: resolved.x, y: resolved.y };
 }

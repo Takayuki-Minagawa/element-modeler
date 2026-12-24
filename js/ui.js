@@ -44,6 +44,12 @@ export class UI {
       this.callbacks.onSnapToggle?.(e.target.checked);
     });
 
+    // Midpoint snap toggle
+    document.getElementById('chk-snap-midpoint')?.addEventListener('change', e => {
+      this.state.updateSetting('snapMidpoint', e.target.checked);
+      this.callbacks.onSnapToggle?.(this.state.settings.snap);
+    });
+
     // Show supports toggle
     document.getElementById('chk-show-supports').addEventListener('change', e => {
       this.state.updateSetting('showSupports', e.target.checked);
