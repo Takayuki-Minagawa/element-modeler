@@ -67,7 +67,6 @@ function sortSplitPointsAlongSegment(entry, points) {
   const dx = entry.x2 - entry.x1;
   const dy = entry.y2 - entry.y1;
   const len2 = dx * dx + dy * dy;
-  if (len2 === 0) return points;
   points.sort((p, q) => {
     const tp = ((p.x - entry.x1) * dx + (p.y - entry.y1) * dy) / len2;
     const tq = ((q.x - entry.x1) * dx + (q.y - entry.y1) * dy) / len2;
@@ -120,7 +119,10 @@ function collectLevelPairsSweep(items, pad) {
 
 /**
  * Plans interior intersection and T-junction split points for in-plane
- * segments `{ id, levelId, x1, y1, x2, y2 }`.
+ * segments `{ id, levelId, x1, y1, x2, y2 }` (caller must supply unique `id`
+ * values; duplicate IDs after the first are ignored). Non-finite entries and
+ * segments shorter than 1 mm are skipped. Extreme finite coordinates
+ * (`|v| > 1e15`) fall back to a per-level brute-force scan.
  *
  * Returns `Map<id, Array<{ x, y }>>` containing only members that split, with
  * points ordered from start (x1, y1) toward end (x2, y2).
@@ -132,7 +134,7 @@ export function planIntersectingMemberSplits(entries, tolerance = MEMBER_SPLIT_T
   const entryById = new Map();
 
   for (const entry of entries || []) {
-    if (!entry) continue;
+    if (!entry || entryById.has(entry.id)) continue;
     const hasFiniteCoords = [entry.x1, entry.y1, entry.x2, entry.y2].every(Number.isFinite);
     if (!hasFiniteCoords) continue;
     if (Math.hypot(entry.x2 - entry.x1, entry.y2 - entry.y1) < 1) continue;
@@ -149,7 +151,7 @@ export function planIntersectingMemberSplits(entries, tolerance = MEMBER_SPLIT_T
   for (const items of byLevel.values()) {
     if (items.length < 2) continue;
     const hasExtremeCoords = items.some(e =>
-      ![e.x1, e.y1, e.x2, e.y2].every(v => Number.isFinite(v) && Math.abs(v) <= 1e15)
+      ![e.x1, e.y1, e.x2, e.y2].every(v => Math.abs(v) <= 1e15)
     );
     const pairs = hasExtremeCoords
       ? collectLevelPairsBruteForce(items)

@@ -167,10 +167,11 @@ test('planIntersectingMemberSplits handles collinear overlaps and near-endpoint 
   assert.deepEqual(wide.get('BASE'), [{ x: 2000, y: 0 }]);
 });
 
-test('planIntersectingMemberSplits falls back safely on non-finite coordinates', () => {
+test('planIntersectingMemberSplits skips non-finite coordinates and duplicate IDs safely', () => {
   const entries = [
     { id: 'BAD', levelId: 'L0', x1: Number.NaN, y1: 0, x2: 1000, y2: 0 },
     { id: 'A', levelId: 'L0', x1: 0, y1: 0, x2: 4000, y2: 0 },
+    { id: 'A', levelId: 'L0', x1: 0, y1: 500, x2: 4000, y2: 500 },
     { id: 'B', levelId: 'L0', x1: 2000, y1: -1000, x2: 2000, y2: 1000 },
   ];
   const plan = planIntersectingMemberSplits(entries, 1);
@@ -179,16 +180,34 @@ test('planIntersectingMemberSplits falls back safely on non-finite coordinates',
   assert.equal(plan.has('BAD'), false);
 });
 
-test('splitIntersectingMembers splits a multi-crossing grid via domain planner', () => {
+test('planIntersectingMemberSplits falls back to brute-force scan for extreme finite coordinates', () => {
+  const far = 2e15;
+  const entries = [
+    { id: 'H', levelId: 'L0', x1: far, y1: 0, x2: far + 4000, y2: 0 },
+    { id: 'V', levelId: 'L0', x1: far + 2000, y1: -1000, x2: far + 2000, y2: 1000 },
+    { id: 'NEAR', levelId: 'L0', x1: 0, y1: 0, x2: 4000, y2: 0 },
+    { id: 'NEAR_V', levelId: 'L0', x1: 2000, y1: -1000, x2: 2000, y2: 1000 },
+  ];
+  const expected = planToSortedEntries(legacyReferencePlan(entries, 1));
+  const actual = planToSortedEntries(planIntersectingMemberSplits(entries, 1));
+  assert.deepEqual(actual, expected);
+  assert.deepEqual(actual.find(([id]) => id === 'NEAR')?.[1], [{ x: 2000, y: 0 }]);
+});
+
+test('splitIntersectingMembers splits a multi-crossing grid and isolates levels via domain planner', () => {
   const state = new AppState();
   const h1 = state.addNode(0, 1000), h2 = state.addNode(6000, 1000);
-  state.addMember(h1.id, h2.id, { type: 'beam' });
+  state.addMember(h1.id, h2.id, { type: 'beam', levelId: 'L0' });
   const v1 = state.addNode(2000, 0), v2 = state.addNode(2000, 3000);
-  state.addMember(v1.id, v2.id, { type: 'beam' });
+  state.addMember(v1.id, v2.id, { type: 'beam', levelId: 'L0' });
   const v3 = state.addNode(4000, 0), v4 = state.addNode(4000, 3000);
-  state.addMember(v3.id, v4.id, { type: 'beam' });
+  state.addMember(v3.id, v4.id, { type: 'beam', levelId: 'L0' });
+  // Same plan XY on L1 must not interact with L0.
+  const u1 = state.addNode(3000, 0), u2 = state.addNode(3000, 3000);
+  const l1Beam = state.addMember(u1.id, u2.id, { type: 'beam', levelId: 'L1' });
 
   const result = state.splitIntersectingMembers();
   assert.deepEqual(result, { splitMembers: 3, createdMembers: 7 });
-  assert.equal(state.members.length, 7);
+  assert.equal(state.members.length, 8);
+  assert.ok(state.getMember(l1Beam.id));
 });

@@ -29,9 +29,20 @@ export const memberProperties = {
     const typeOptions = types
       .map(type => `<option value="${escapeHtml(type)}">${escapeHtml(t(type))}</option>`)
       .join('');
-    const endScopeOptions = (types.length > 1
-      ? `<option value="all">${escapeHtml(t('filterAll'))}</option>${typeOptions}`
-      : typeOptions);
+    const selectionKey = members.map(m => m.id).sort().join(',');
+    const validEndScopes = types.length > 1 ? ['all', ...types] : types;
+    const cachedScope = this._batchEndScope?.selectionKey === selectionKey
+      ? this._batchEndScope.value
+      : null;
+    const activeEndScope = validEndScopes.includes(cachedScope) ? cachedScope : validEndScopes[0];
+    this._batchEndScope = { selectionKey, value: activeEndScope };
+    const endScopeOptions = validEndScopes
+      .map(value => {
+        const label = value === 'all' ? t('filterAll') : t(value);
+        const selected = value === activeEndScope ? ' selected' : '';
+        return `<option value="${escapeHtml(value)}"${selected}>${escapeHtml(label)}</option>`;
+      })
+      .join('');
     const springDefs = this.state.listSprings();
     const springOptions = springDefs
       .map(s => `<option value="${escapeHtml(s.symbol)}">${escapeHtml(s.symbol)}</option>`)
@@ -61,10 +72,8 @@ export const memberProperties = {
       </div>
       <div class="prop-group">
         <label>${t('multiEndApply')}</label>
-        <div class="prop-group">
-          <label for="batch-end-member-type">${t('batchEndScope')}</label>
-          <select id="batch-end-member-type">${endScopeOptions}</select>
-        </div>
+        <label for="batch-end-member-type">${t('batchEndScope')}</label>
+        <select id="batch-end-member-type">${endScopeOptions}</select>
         <div class="prop-row">
           <div class="prop-group">
             <label for="batch-endi-condition">${t('propEndI')}</label>
@@ -91,7 +100,7 @@ export const memberProperties = {
           <button type="button" class="support-preset-btn" id="btn-batch-ends-pin">${t('batchEndsPinPin')}</button>
           <button type="button" class="support-preset-btn" id="btn-batch-ends-rigid">${t('batchEndsRigidRigid')}</button>
         </div>
-        <button type="button" class="support-preset-btn" id="btn-batch-apply-ends">${t('multiApply')}</button>
+        <button type="button" class="support-preset-btn" id="btn-batch-apply-ends" disabled>${t('multiApply')}</button>
       </div>
       <div class="prop-group">
         <label>${t('multiMirror')}</label>
@@ -150,16 +159,30 @@ export const memberProperties = {
     const endISpringEl = document.getElementById('batch-endi-spring');
     const endJCondEl = document.getElementById('batch-endj-condition');
     const endJSpringEl = document.getElementById('batch-endj-spring');
+    const applyEndsBtn = document.getElementById('btn-batch-apply-ends');
+    endScopeSel?.addEventListener('change', () => {
+      this._batchEndScope = { selectionKey, value: endScopeSel.value };
+    });
     const syncSpringSelect = (condEl, springEl) => {
       if (!condEl || !springEl) return;
       const isSpring = condEl.value === 'spring';
       springEl.disabled = !isSpring;
       springEl.hidden = !isSpring;
     };
-    syncSpringSelect(endICondEl, endISpringEl);
-    syncSpringSelect(endJCondEl, endJSpringEl);
-    endICondEl?.addEventListener('change', () => syncSpringSelect(endICondEl, endISpringEl));
-    endJCondEl?.addEventListener('change', () => syncSpringSelect(endJCondEl, endJSpringEl));
+    const syncApplyEndsState = () => {
+      if (!applyEndsBtn) return;
+      applyEndsBtn.disabled =
+        (!endICondEl || endICondEl.value === 'keep') &&
+        (!endJCondEl || endJCondEl.value === 'keep');
+    };
+    const syncEndControls = () => {
+      syncSpringSelect(endICondEl, endISpringEl);
+      syncSpringSelect(endJCondEl, endJSpringEl);
+      syncApplyEndsState();
+    };
+    syncEndControls();
+    endICondEl?.addEventListener('change', syncEndControls);
+    endJCondEl?.addEventListener('change', syncEndControls);
 
     const selectedIds = () => this.state.selectedMemberIds.slice();
     const runBatch = fn => {

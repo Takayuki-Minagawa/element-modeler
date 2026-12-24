@@ -30,7 +30,7 @@
 - `planIntersectingMemberSplits(entries, tolerance)`:
   - 階（`levelId`）ごとに分割対象をグループ化し、X方向 `minX` 昇順スイープと Y-AABB 重なり判定で候補対を抽出。
   - 近接重複点の除外順序まで旧実装と完全に一致させるため、抽出ペアを元の `(i, j)` 順に並べ替えてから交点・T字投影を評価し、各部材上で `t` 昇順に返す。
-  - 非有限座標を含む場合は安全のため階別全組合せ走査へフォールバック。
+  - 非有限座標および1 mm未満・重複IDはスキップし、極端に大きな有限座標（`|v| > 1e15`）を含む場合は安全のため階別全組合せ走査へフォールバック。
 - `updateMembersEndConditions(state, ids, { endI, endJ, memberType })`:
   - 現在の `condition` / `springSymbol` と既に一致する部材は更新せず、変更件数 0 の場合は `revision` と Redo スタックを保持する。
 - `reverseMembers(state, ids)`:

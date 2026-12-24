@@ -150,8 +150,70 @@ test('reverseMembers swaps connectivity, ends, and explicit3d Z while skipping c
   assert.equal(history.redoStack.length, 1);
 });
 
-test('property panel wires batch end conditions, presets, and single/batch reverse', context => {
+test('updateMembersEndConditions handles duplicate/missing IDs, empty options, and normalization', () => {
+  const state = new AppState();
+  const history = new History(state);
+  const b1 = addBeam(state, 0, 0, 3000, 0, {
+    endI: { condition: 'pin', springSymbol: null },
+    endJ: { condition: 'pin', springSymbol: null },
+  });
+  const rev0 = state.revision;
+
+  assert.deepEqual(state.updateMembersEndConditions([b1.id]), { updated: 0 });
+  assert.deepEqual(state.updateMembersEndConditions([b1.id, 'MISSING'], {
+    endI: { condition: 'rigid', springSymbol: null },
+    memberType: 'column',
+  }), { updated: 0 });
+  // Normalized pin with stray springSymbol is still a no-op.
+  const noop = executeModelCommand(history, state, () =>
+    state.updateMembersEndConditions([b1.id, b1.id, 'MISSING'], {
+      endI: { condition: 'pin', springSymbol: '_SP' },
+    })
+  );
+  assert.equal(noop.changed, false);
+  assert.equal(state.revision, rev0);
+
+  // Unknown springSymbol normalizes to the catalog default spring.
+  const norm = executeModelCommand(history, state, () =>
+    state.updateMembersEndConditions([b1.id, b1.id], {
+      endI: { condition: 'spring', springSymbol: 'UNKNOWN_SP' },
+    })
+  );
+  assert.equal(norm.changed, true);
+  assert.deepEqual(norm.result, { updated: 1 });
+  assert.deepEqual(state.getMember(b1.id).endI, { condition: 'spring', springSymbol: '_SP' });
+});
+
+test('reverseMembers deduplicates IDs, skips same-node beams, and reverses roofRole explicit3d beams', () => {
+  const state = new AppState();
+  const b1 = addBeam(state, 0, 0, 4000, 0, {
+    endI: { condition: 'pin', springSymbol: null },
+    endJ: { condition: 'rigid', springSymbol: null },
+  });
+  const origStart = b1.startNodeId;
+  const n = state.addNode(1000, 1000);
+  const sameNodeBeam = state.addMember(n.id, n.id, { type: 'beam' });
+  const roofBeam = addBeam(state, 0, 5000, 4000, 5000, {
+    geometryMode: 'explicit3d',
+    startZ: 2800,
+    endZ: 4000,
+    roofRole: 'slopeBeam',
+    endI: { condition: 'pin', springSymbol: null },
+    endJ: { condition: 'rigid', springSymbol: null },
+  });
+
+  const res = state.reverseMembers([b1.id, b1.id, 'MISSING', sameNodeBeam.id, roofBeam.id]);
+  assert.deepEqual(res, { reversed: 2, skipped: 1 });
+  // Duplicate ID was NOT double-reversed back to its original direction.
+  assert.notEqual(state.getMember(b1.id).startNodeId, origStart);
+  assert.equal(state.getMember(roofBeam.id).startZ, 4000);
+  assert.equal(state.getMember(roofBeam.id).endZ, 2800);
+  assert.equal(state.getMember(roofBeam.id).endI.condition, 'rigid');
+});
+
+test('property panel wires batch end conditions, preserves scope across re-render, and handles reverse', context => {
   const { ui, state, history, get } = uiHarness(context);
+  ui.callbacks.onPropertyChange = () => ui.updatePropertyPanel();
   const b1 = addBeam(state, 0, 0, 4000, 0, {
     endI: { condition: 'pin', springSymbol: null },
     endJ: { condition: 'rigid', springSymbol: null },
@@ -184,30 +246,34 @@ test('property panel wires batch end conditions, presets, and single/batch rever
   ui.updatePropertyPanel();
   assert.equal(get('btn-reverse-member'), null);
 
-  // Multi-selection: keep/keep apply is a no-op preserving redo.
+  // Multi-selection: apply button starts disabled when both ends are keep.
   state.selectMembers([b1.id, b2.id, col.id]);
   ui.updatePropertyPanel();
   assert.equal(get('btn-batch-reverse-members').disabled, false);
+  assert.equal(get('btn-batch-apply-ends').disabled, true);
   get('btn-batch-apply-ends').click();
   assert.equal(history.undoStack.length, 0);
   assert.equal(history.redoStack.length, 1);
 
-  // Rigid-Rigid quick preset scoped to beam.
+  // Rigid-Rigid quick preset scoped to beam keeps scope across re-render.
   get('batch-end-member-type').change('beam');
   get('btn-batch-ends-rigid').click();
   assert.equal(state.getMember(b1.id).endI.condition, 'rigid');
   assert.equal(state.getMember(b2.id).endJ.condition, 'rigid');
   assert.equal(state.getMember(col.id).endI.condition, 'pin');
+  assert.equal(get('batch-end-member-type').value, 'beam');
   assert.equal(history.undoStack.length, 1);
 
-  // Spring endI via dropdowns.
+  // Spring endI via dropdowns remains scoped to beam.
   get('batch-endi-condition').change('spring');
+  assert.equal(get('btn-batch-apply-ends').disabled, false);
   assert.equal(get('batch-endi-spring').disabled, false);
   assert.equal(get('batch-endi-spring').hidden, false);
   get('batch-endi-spring').change('_SP');
   get('btn-batch-apply-ends').click();
   assert.deepEqual(state.getMember(b1.id).endI, { condition: 'spring', springSymbol: '_SP' });
   assert.deepEqual(state.getMember(b1.id).endJ, { condition: 'rigid', springSymbol: null });
+  assert.equal(state.getMember(col.id).endI.condition, 'pin');
   assert.equal(history.undoStack.length, 2);
 
   // Pin-Pin preset across all selected members.

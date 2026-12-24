@@ -54,7 +54,12 @@ test('batch end conditions and reverse direction work with undo/redo', async ({ 
     window._app.update();
   }, [ids.b1, ids.b2, ids.col]);
 
-  // Apply Rigid-Rigid preset scoped to beam.
+  // Initial state: spring selector hidden & disabled, apply button disabled while keep/keep.
+  await expect(page.locator('#batch-endi-spring')).toBeHidden();
+  await expect(page.locator('#batch-endi-spring')).toBeDisabled();
+  await expect(page.locator('#btn-batch-apply-ends')).toBeDisabled();
+
+  // Apply Rigid-Rigid preset scoped to beam. Scope must persist across re-render.
   await page.locator('#batch-end-member-type').selectOption('beam');
   await page.locator('#btn-batch-ends-rigid').click();
   await expect.poll(() => page.evaluate(({ b1, b2, col }) => {
@@ -65,36 +70,45 @@ test('batch end conditions and reverse direction work with undo/redo', async ({ 
       s.getMember(col).endI.condition,
     ];
   }, ids)).toEqual(['rigid', 'rigid', 'pin']);
+  await expect(page.locator('#batch-end-member-type')).toHaveValue('beam');
 
-  // Apply spring on endI for beams only.
+  // Apply spring on endI for beams only; column must remain pin.
   await page.locator('#batch-endi-condition').selectOption('spring');
   await expect(page.locator('#batch-endi-spring')).toBeEnabled();
   await expect(page.locator('#batch-endi-spring')).toBeVisible();
+  await expect(page.locator('#btn-batch-apply-ends')).toBeEnabled();
   await page.locator('#btn-batch-apply-ends').click();
-  await expect.poll(() => page.evaluate(({ b1, b2 }) => {
+  await expect.poll(() => page.evaluate(({ b1, b2, col }) => {
     const s = window._app.state;
-    return [s.getMember(b1).endI, s.getMember(b2).endI];
+    return [s.getMember(b1).endI, s.getMember(b2).endI, s.getMember(col).endI];
   }, ids)).toEqual([
     { condition: 'spring', springSymbol: '_SP' },
     { condition: 'spring', springSymbol: '_SP' },
+    { condition: 'pin', springSymbol: null },
   ]);
 
   // Batch reverse swaps I/J on beams and skips column.
   await page.locator('#btn-batch-reverse-members').click();
-  await expect.poll(() => page.evaluate(({ b1, b2 }) => {
+  await expect.poll(() => page.evaluate(({ b1, b2, col }) => {
     const s = window._app.state;
     return [
       s.getMember(b1).startNodeId,
       s.getMember(b1).endI.condition,
       s.getMember(b1).endJ.condition,
       s.getMember(b2).startNodeId,
+      s.getMember(col).endI.condition,
     ];
-  }, ids)).toEqual([nodes.b, 'rigid', 'spring', nodes.d]);
+  }, ids)).toEqual([nodes.b, 'rigid', 'spring', nodes.d, 'pin']);
 
-  // Undo restores pre-reverse orientation; single-member reverse flips back.
+  // Undo and redo both work cleanly.
+  await page.evaluate(() => { window._app.history.undo(); window._app.update(); });
+  await expect.poll(() => page.evaluate(b1 => window._app.state.getMember(b1).startNodeId, ids.b1)).toBe(nodes.a);
+  await page.evaluate(() => { window._app.history.redo(); window._app.update(); });
+  await expect.poll(() => page.evaluate(b1 => window._app.state.getMember(b1).startNodeId, ids.b1)).toBe(nodes.b);
   await page.evaluate(() => { window._app.history.undo(); window._app.update(); });
   await expect.poll(() => page.evaluate(b1 => window._app.state.getMember(b1).startNodeId, ids.b1)).toBe(nodes.a);
 
+  // Single-member reverse flips back.
   await page.evaluate(b1 => { window._app.state.select('member', b1); window._app.update(); }, ids.b1);
   await page.locator('#btn-reverse-member').click();
   await expect.poll(() => page.evaluate(b1 => {
