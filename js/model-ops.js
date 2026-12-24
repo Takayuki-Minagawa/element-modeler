@@ -1,4 +1,5 @@
 import { createDiagnostic } from './domain/diagnostics.js';
+import { planIntersectingMemberSplits } from './domain/member-split.js';
 import { planNearbyNodeMerge } from './domain/node-merge.js';
 // model-ops.js - Cross-cutting model operations (validation, level copy,
 // node merge, member split and copy transforms) extracted from state.js.
@@ -549,37 +550,6 @@ export function joinMembers(state, memberIds, options = {}) {
 
 // --- Member split at intersections ------------------------------------------
 
-// Returns the intersection point of segments a1-a2 / b1-b2 when they properly
-// cross (interior-interior); null for parallel or non-crossing segments.
-function segmentCrossPoint(a1, a2, b1, b2) {
-  const dax = a2.x - a1.x;
-  const day = a2.y - a1.y;
-  const dbx = b2.x - b1.x;
-  const dby = b2.y - b1.y;
-  const cross = dax * dby - day * dbx;
-  if (Math.abs(cross) < 1e-9) return null;
-  const t = ((b1.x - a1.x) * dby - (b1.y - a1.y) * dbx) / cross;
-  const u = ((b1.x - a1.x) * day - (b1.y - a1.y) * dax) / cross;
-  if (t <= 0 || t >= 1 || u <= 0 || u >= 1) return null;
-  return { x: a1.x + t * dax, y: a1.y + t * day };
-}
-
-// Projects point p onto segment a-b; returns the projected point when it lies
-// strictly inside the segment and within `tolerance` of p, otherwise null.
-function interiorProjection(p, a, b, tolerance) {
-  const dx = b.x - a.x;
-  const dy = b.y - a.y;
-  const len2 = dx * dx + dy * dy;
-  if (len2 < 1) return null;
-  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2;
-  const len = Math.sqrt(len2);
-  const minT = tolerance / len;
-  if (t <= minT || t >= 1 - minT) return null;
-  const proj = { x: a.x + t * dx, y: a.y + t * dy };
-  if (Math.hypot(proj.x - p.x, proj.y - p.y) > tolerance) return null;
-  return proj;
-}
-
 function derivedMemberOptions(member, overrides = {}) {
   return {
     type: member.type,
@@ -684,60 +654,28 @@ export function splitIntersectingMembers(state, options = {}) {
     !m.roofRole
   );
 
-  const geometry = new Map();
+  const entries = [];
   for (const member of targets) {
     const n1 = state.getNode(member.startNodeId);
     const n2 = state.getNode(member.endNodeId);
     if (!n1 || !n2) continue;
-    if (Math.hypot(n2.x - n1.x, n2.y - n1.y) < 1) continue;
-    geometry.set(member.id, { member, n1, n2 });
+    entries.push({
+      id: member.id,
+      levelId: member.levelId,
+      x1: n1.x,
+      y1: n1.y,
+      x2: n2.x,
+      y2: n2.y,
+    });
   }
 
-  const splitPoints = new Map();
-  const addSplit = (entry, point) => {
-    const { member, n1, n2 } = entry;
-    const proj = interiorProjection(point, n1, n2, Math.max(tolerance, 1));
-    if (!proj) return;
-    const list = splitPoints.get(member.id) || [];
-    if (list.some(p => Math.hypot(p.x - proj.x, p.y - proj.y) <= tolerance)) return;
-    list.push(proj);
-    splitPoints.set(member.id, list);
-  };
-
-  const entries = [...geometry.values()];
-  for (let i = 0; i < entries.length; i++) {
-    for (let j = i + 1; j < entries.length; j++) {
-      const a = entries[i];
-      const b = entries[j];
-      if (a.member.levelId !== b.member.levelId) continue;
-      const cross = segmentCrossPoint(a.n1, a.n2, b.n1, b.n2);
-      if (cross) {
-        addSplit(a, cross);
-        addSplit(b, cross);
-      }
-      // T-junctions: an endpoint of one member lying on the other.
-      addSplit(a, b.n1);
-      addSplit(a, b.n2);
-      addSplit(b, a.n1);
-      addSplit(b, a.n2);
-    }
-  }
-
+  const splitPoints = planIntersectingMemberSplits(entries, tolerance);
   if (!splitPoints.size) return { splitMembers: 0, createdMembers: 0 };
 
   let createdMembers = 0;
   for (const [memberId, points] of splitPoints) {
-    const entry = geometry.get(memberId);
-    const { member, n1, n2 } = entry;
-    const dx = n2.x - n1.x;
-    const dy = n2.y - n1.y;
-    const len2 = dx * dx + dy * dy;
-    points.sort((p, q) => {
-      const tp = ((p.x - n1.x) * dx + (p.y - n1.y) * dy) / len2;
-      const tq = ((q.x - n1.x) * dx + (q.y - n1.y) * dy) / len2;
-      return tp - tq;
-    });
-
+    const member = state.getMember(memberId);
+    if (!member) continue;
     const chain = [state.getNode(member.startNodeId)];
     for (const p of points) {
       let node = state.findNodeAt(p.x, p.y, Math.max(tolerance, 1));
@@ -751,6 +689,76 @@ export function splitIntersectingMembers(state, options = {}) {
   }
 
   return { splitMembers: splitPoints.size, createdMembers };
+}
+
+// --- Batch member end conditions / reverse direction ------------------------
+
+function endsEqual(a, b) {
+  return (a?.condition ?? null) === (b?.condition ?? null) &&
+    (a?.springSymbol ?? null) === (b?.springSymbol ?? null);
+}
+
+// Updates endI / endJ for the selected members (optionally scoped to one
+// member type). Leaves members whose ends already match untouched so no-op
+// invocations preserve revision and redo history.
+export function updateMembersEndConditions(state, ids, options = {}) {
+  const targetEndI = options.endI ? state._normalizeMemberEnd(options.endI) : null;
+  const targetEndJ = options.endJ ? state._normalizeMemberEnd(options.endJ) : null;
+  if (!targetEndI && !targetEndJ) return { updated: 0 };
+
+  const memberType = options.memberType && options.memberType !== 'all' ? options.memberType : null;
+  let updated = 0;
+  for (const id of uniqueIds(ids)) {
+    const member = state.getMember(id);
+    if (!member) continue;
+    if (memberType && member.type !== memberType) continue;
+
+    const patch = {};
+    if (targetEndI && !endsEqual(member.endI, targetEndI)) patch.endI = { ...targetEndI };
+    if (targetEndJ && !endsEqual(member.endJ, targetEndJ)) patch.endJ = { ...targetEndJ };
+    if (!Object.keys(patch).length) continue;
+
+    state.updateMember(member.id, patch);
+    updated++;
+  }
+  return { updated };
+}
+
+// Swaps I/J connectivity, end conditions, and explicit 3D Z endpoints for
+// beams and horizontal braces. Columns and vertical braces are skipped so
+// vertical bottom-to-top level semantics and 3D brace geometry stay intact.
+export function reverseMembers(state, ids) {
+  let reversed = 0;
+  let skipped = 0;
+  for (const id of uniqueIds(ids)) {
+    const member = state.getMember(id);
+    if (!member) continue;
+    if (member.type !== 'beam' && member.type !== 'hbrace') {
+      skipped++;
+      continue;
+    }
+    if (member.startNodeId === member.endNodeId && member.geometryMode !== 'explicit3d') {
+      skipped++;
+      continue;
+    }
+
+    const startNodeId = member.startNodeId;
+    member.startNodeId = member.endNodeId;
+    member.endNodeId = startNodeId;
+
+    const endI = member.endI ? { ...member.endI } : { condition: 'pin', springSymbol: null };
+    member.endI = member.endJ ? { ...member.endJ } : { condition: 'pin', springSymbol: null };
+    member.endJ = endI;
+
+    if (member.geometryMode === 'explicit3d') {
+      const startZ = member.startZ;
+      member.startZ = member.endZ;
+      member.endZ = startZ;
+    }
+    reversed++;
+  }
+  if (reversed > 0) state._touch();
+  return { reversed, skipped };
 }
 
 // --- Copy transforms (mirror / rotate / array) --------------------------------
