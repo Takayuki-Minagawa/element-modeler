@@ -2,6 +2,10 @@ import { t } from '../../i18n.js';
 import { escapeHtml } from '../../dom-utils.js';
 import { resolveMemberColor, roofRoleLabelKey } from '../../element-style.js';
 
+function isReversibleMember(member) {
+  return Boolean(member && (member.type === 'beam' || member.type === 'hbrace'));
+}
+
 // UI delegates to these cohesive behaviors; this is the existing host.
 export const memberProperties = {
   _renderMultiMemberProperties(container) {
@@ -25,6 +29,25 @@ export const memberProperties = {
     const typeOptions = types
       .map(type => `<option value="${escapeHtml(type)}">${escapeHtml(t(type))}</option>`)
       .join('');
+    const selectionKey = members.map(m => m.id).sort().join(',');
+    const validEndScopes = types.length > 1 ? ['all', ...types] : types;
+    const cachedScope = this._batchEndScope?.selectionKey === selectionKey
+      ? this._batchEndScope.value
+      : null;
+    const activeEndScope = validEndScopes.includes(cachedScope) ? cachedScope : validEndScopes[0];
+    this._batchEndScope = { selectionKey, value: activeEndScope };
+    const endScopeOptions = validEndScopes
+      .map(value => {
+        const label = value === 'all' ? t('filterAll') : t(value);
+        const selected = value === activeEndScope ? ' selected' : '';
+        return `<option value="${escapeHtml(value)}"${selected}>${escapeHtml(label)}</option>`;
+      })
+      .join('');
+    const springDefs = this.state.listSprings();
+    const springOptions = springDefs
+      .map(s => `<option value="${escapeHtml(s.symbol)}">${escapeHtml(s.symbol)}</option>`)
+      .join('');
+    const hasReversible = members.some(isReversibleMember);
 
     container.innerHTML = `
       <div class="prop-group">
@@ -33,6 +56,7 @@ export const memberProperties = {
       </div>
       <div class="prop-group">
         <button type="button" class="support-preset-btn" id="btn-join-members">${t('joinMembers')}</button>
+        <button type="button" class="support-preset-btn" id="btn-batch-reverse-members" ${hasReversible ? '' : 'disabled'}>${t('batchReverseMembers')}</button>
       </div>
       <div class="prop-group">
         <label>${t('multiSectionApply')}</label>
@@ -45,6 +69,38 @@ export const memberProperties = {
           </div>
         </div>
         <button type="button" class="support-preset-btn" id="btn-batch-apply-section">${t('multiApply')}</button>
+      </div>
+      <div class="prop-group">
+        <label>${t('multiEndApply')}</label>
+        <label for="batch-end-member-type">${t('batchEndScope')}</label>
+        <select id="batch-end-member-type">${endScopeOptions}</select>
+        <div class="prop-row">
+          <div class="prop-group">
+            <label for="batch-endi-condition">${t('propEndI')}</label>
+            <select id="batch-endi-condition">
+              <option value="keep">${t('endKeep')}</option>
+              <option value="pin">${t('endPin')}</option>
+              <option value="rigid">${t('endRigid')}</option>
+              <option value="spring">${t('endSpring')}</option>
+            </select>
+            <select id="batch-endi-spring" aria-label="${escapeHtml(`${t('propEndI')} ${t('propSpringSymbol')}`)}" disabled hidden>${springOptions}</select>
+          </div>
+          <div class="prop-group">
+            <label for="batch-endj-condition">${t('propEndJ')}</label>
+            <select id="batch-endj-condition">
+              <option value="keep">${t('endKeep')}</option>
+              <option value="pin">${t('endPin')}</option>
+              <option value="rigid">${t('endRigid')}</option>
+              <option value="spring">${t('endSpring')}</option>
+            </select>
+            <select id="batch-endj-spring" aria-label="${escapeHtml(`${t('propEndJ')} ${t('propSpringSymbol')}`)}" disabled hidden>${springOptions}</select>
+          </div>
+        </div>
+        <div class="prop-row">
+          <button type="button" class="support-preset-btn" id="btn-batch-ends-pin">${t('batchEndsPinPin')}</button>
+          <button type="button" class="support-preset-btn" id="btn-batch-ends-rigid">${t('batchEndsRigidRigid')}</button>
+        </div>
+        <button type="button" class="support-preset-btn" id="btn-batch-apply-ends" disabled>${t('multiApply')}</button>
       </div>
       <div class="prop-group">
         <label>${t('multiMirror')}</label>
@@ -98,10 +154,47 @@ export const memberProperties = {
     fillSections();
     typeSel.addEventListener('change', fillSections);
 
+    const endScopeSel = document.getElementById('batch-end-member-type');
+    const endICondEl = document.getElementById('batch-endi-condition');
+    const endISpringEl = document.getElementById('batch-endi-spring');
+    const endJCondEl = document.getElementById('batch-endj-condition');
+    const endJSpringEl = document.getElementById('batch-endj-spring');
+    const applyEndsBtn = document.getElementById('btn-batch-apply-ends');
+    endScopeSel?.addEventListener('change', () => {
+      this._batchEndScope = { selectionKey, value: endScopeSel.value };
+    });
+    const syncSpringSelect = (condEl, springEl) => {
+      if (!condEl || !springEl) return;
+      const isSpring = condEl.value === 'spring';
+      springEl.disabled = !isSpring;
+      springEl.hidden = !isSpring;
+    };
+    const syncApplyEndsState = () => {
+      if (!applyEndsBtn) return;
+      applyEndsBtn.disabled =
+        (!endICondEl || endICondEl.value === 'keep') &&
+        (!endJCondEl || endJCondEl.value === 'keep');
+    };
+    const syncEndControls = () => {
+      syncSpringSelect(endICondEl, endISpringEl);
+      syncSpringSelect(endJCondEl, endJSpringEl);
+      syncApplyEndsState();
+    };
+    syncEndControls();
+    endICondEl?.addEventListener('change', syncEndControls);
+    endJCondEl?.addEventListener('change', syncEndControls);
+
     const selectedIds = () => this.state.selectedMemberIds.slice();
     const runBatch = fn => {
       fn();
       this._notifyPropertyChange();
+    };
+    const readEndPatch = (condEl, springEl) => {
+      if (!condEl || condEl.value === 'keep') return null;
+      return {
+        condition: condEl.value,
+        springSymbol: condEl.value === 'spring' ? (springEl?.value || null) : null,
+      };
     };
 
     document.getElementById('btn-join-members')?.addEventListener('click', () => {
@@ -109,67 +202,100 @@ export const memberProperties = {
       return this.callbacks.onJoinMembers?.(selectedIds());
     });
 
+    document.getElementById('btn-batch-reverse-members')?.addEventListener('click', () => {
+      return this._runModelChange(() => {
+        runBatch(() => {
+          this.state.reverseMembers(selectedIds());
+        });
+      });
+    });
+
     document.getElementById('btn-batch-apply-section')?.addEventListener('click', () => {
       return this._runModelChange(() => {
-      const type = typeSel.value;
-      const sectionName = sectionSel.value;
-      if (!sectionName) return;
-      runBatch(() => {
-        for (const id of selectedIds()) {
-          const member = this.state.getMember(id);
-          if (member && member.type === type) {
-            this.state.updateMember(id, { sectionName });
+        const type = typeSel.value;
+        const sectionName = sectionSel.value;
+        if (!sectionName) return;
+        runBatch(() => {
+          for (const id of selectedIds()) {
+            const member = this.state.getMember(id);
+            if (member && member.type === type) {
+              this.state.updateMember(id, { sectionName });
+            }
           }
-        }
+        });
       });
+    });
 
+    const applyBatchEnds = (endI, endJ) => {
+      if (!endI && !endJ) return;
+      return this._runModelChange(() => {
+        runBatch(() => {
+          this.state.updateMembersEndConditions(selectedIds(), {
+            endI,
+            endJ,
+            memberType: endScopeSel?.value || 'all',
+          });
+        });
       });
+    };
+
+    document.getElementById('btn-batch-ends-pin')?.addEventListener('click', () => {
+      const pin = { condition: 'pin', springSymbol: null };
+      return applyBatchEnds(pin, pin);
+    });
+
+    document.getElementById('btn-batch-ends-rigid')?.addEventListener('click', () => {
+      const rigid = { condition: 'rigid', springSymbol: null };
+      return applyBatchEnds(rigid, rigid);
+    });
+
+    document.getElementById('btn-batch-apply-ends')?.addEventListener('click', () => {
+      return applyBatchEnds(
+        readEndPatch(endICondEl, endISpringEl),
+        readEndPatch(endJCondEl, endJSpringEl),
+      );
     });
 
     document.getElementById('btn-batch-mirror')?.addEventListener('click', () => {
       return this._runModelChange(() => {
-      const axis = document.getElementById('batch-mirror-axis')?.value === 'y' ? 'y' : 'x';
-      const coord = parseFloat(document.getElementById('batch-mirror-coord')?.value) || 0;
-      runBatch(() => {
-        const created = this.state.mirrorMembers(selectedIds(), { axis, coord });
-        this.state.selectMembers(created.map(m => m.id));
-      });
-
+        const axis = document.getElementById('batch-mirror-axis')?.value === 'y' ? 'y' : 'x';
+        const coord = parseFloat(document.getElementById('batch-mirror-coord')?.value) || 0;
+        runBatch(() => {
+          const created = this.state.mirrorMembers(selectedIds(), { axis, coord });
+          this.state.selectMembers(created.map(m => m.id));
+        });
       });
     });
 
     document.getElementById('btn-batch-rotate')?.addEventListener('click', () => {
       return this._runModelChange(() => {
-      const angle = parseInt(document.getElementById('batch-rotate-angle')?.value, 10) || 90;
-      runBatch(() => {
-        this.state.rotateMembers(selectedIds(), { angle });
-      });
-
+        const angle = parseInt(document.getElementById('batch-rotate-angle')?.value, 10) || 90;
+        runBatch(() => {
+          this.state.rotateMembers(selectedIds(), { angle });
+        });
       });
     });
 
     document.getElementById('btn-batch-array')?.addEventListener('click', () => {
       return this._runModelChange(() => {
-      const dx = parseFloat(document.getElementById('batch-array-dx')?.value) || 0;
-      const dy = parseFloat(document.getElementById('batch-array-dy')?.value) || 0;
-      const count = parseInt(document.getElementById('batch-array-count')?.value, 10) || 1;
-      if (dx === 0 && dy === 0) return;
-      runBatch(() => {
-        this.state.arrayCopyMembers(selectedIds(), { dx, dy, count });
-      });
-
+        const dx = parseFloat(document.getElementById('batch-array-dx')?.value) || 0;
+        const dy = parseFloat(document.getElementById('batch-array-dy')?.value) || 0;
+        const count = parseInt(document.getElementById('batch-array-count')?.value, 10) || 1;
+        if (dx === 0 && dy === 0) return;
+        runBatch(() => {
+          this.state.arrayCopyMembers(selectedIds(), { dx, dy, count });
+        });
       });
     });
 
     document.getElementById('btn-batch-delete')?.addEventListener('click', () => {
       return this._runModelChange(() => {
-      runBatch(() => {
-        for (const id of selectedIds()) {
-          this.state.removeMember(id);
-        }
-        this.state.clearSelection();
-      });
-
+        runBatch(() => {
+          for (const id of selectedIds()) {
+            this.state.removeMember(id);
+          }
+          this.state.clearSelection();
+        });
       });
     });
   },
@@ -308,10 +434,22 @@ export const memberProperties = {
         <button type="button" class="support-preset-btn" id="btn-split-member">${t('splitAtPoint')}</button>
       </div>
       ` : ''}
+      ${isReversibleMember(member) ? `
+      <div class="prop-group">
+        <button type="button" class="support-preset-btn" id="btn-reverse-member">${t('reverseMemberDirection')}</button>
+      </div>
+      ` : ''}
     `;
 
     document.getElementById('btn-split-member')?.addEventListener('click', () => {
       return this.callbacks.onSplitMember?.(member.id);
+    });
+
+    document.getElementById('btn-reverse-member')?.addEventListener('click', () => {
+      return this._runModelChange(() => {
+        this.state.reverseMembers([member.id]);
+        this._notifyPropertyChange(member.id);
+      });
     });
 
     const bind = (id, key, transform) => this._bindPropInput(id, val => {
@@ -324,31 +462,29 @@ export const memberProperties = {
       const springEl = document.getElementById(springId);
       if (conditionEl) {
         conditionEl.addEventListener('change', () => {
-      return this._runModelChange(() => {
-          this.state.updateMember(member.id, {
-            [key]: {
-              condition: conditionEl.value,
-              springSymbol: springEl ? springEl.value : null,
-            },
+          return this._runModelChange(() => {
+            this.state.updateMember(member.id, {
+              [key]: {
+                condition: conditionEl.value,
+                springSymbol: springEl ? springEl.value : null,
+              },
+            });
+            this._notifyPropertyChange(member.id);
           });
-          this._notifyPropertyChange(member.id);
-
-      });
-    });
+        });
       }
       if (springEl) {
         springEl.addEventListener('change', () => {
-      return this._runModelChange(() => {
-          this.state.updateMember(member.id, {
-            [key]: {
-              condition: conditionEl?.value || 'spring',
-              springSymbol: springEl.value,
-            },
+          return this._runModelChange(() => {
+            this.state.updateMember(member.id, {
+              [key]: {
+                condition: conditionEl?.value || 'spring',
+                springSymbol: springEl.value,
+              },
+            });
+            this._notifyPropertyChange(member.id);
           });
-          this._notifyPropertyChange(member.id);
-
-      });
-    });
+        });
       }
     };
 
@@ -356,19 +492,18 @@ export const memberProperties = {
     const applyDraftBtn = document.getElementById('prop-apply-draft-section');
     if (applyDraftBtn) {
       applyDraftBtn.addEventListener('click', () => {
-      return this._runModelChange(() => {
-        const current = this.state.getMember(member.id);
-        if (!current) return;
-        this.state.setDraftSectionName('member', current.type, current.sectionName);
-        this.state.memberDraftType = current.type;
-        const typeSel = document.getElementById('sel-member-type');
-        if (typeSel) typeSel.value = current.type;
-        this._updateMemberLayerHint();
-        this.refreshDraftSectionSelectors();
-        this.callbacks.onDraftSectionChange?.();
-
+        return this._runModelChange(() => {
+          const current = this.state.getMember(member.id);
+          if (!current) return;
+          this.state.setDraftSectionName('member', current.type, current.sectionName);
+          this.state.memberDraftType = current.type;
+          const typeSel = document.getElementById('sel-member-type');
+          if (typeSel) typeSel.value = current.type;
+          this._updateMemberLayerHint();
+          this.refreshDraftSectionSelectors();
+          this.callbacks.onDraftSectionChange?.();
+        });
       });
-    });
     }
     bindEnd('prop-endi-condition', 'prop-endi-spring', 'endI');
     bindEnd('prop-endj-condition', 'prop-endj-spring', 'endJ');
@@ -378,14 +513,13 @@ export const memberProperties = {
       const el = document.getElementById(inputId);
       if (!el || !nodeId) return;
       el.addEventListener('change', () => {
-      return this._runModelChange(() => {
-        const val = parseFloat(el.value);
-        if (!Number.isFinite(val)) return;
-        this.state.updateNode(nodeId, { [key]: val });
-        this._notifyPropertyChange(member.id);
-
+        return this._runModelChange(() => {
+          const val = parseFloat(el.value);
+          if (!Number.isFinite(val)) return;
+          this.state.updateNode(nodeId, { [key]: val });
+          this._notifyPropertyChange(member.id);
+        });
       });
-    });
     };
     bindNodeCoord('prop-start-x', member.startNodeId, 'x');
     bindNodeCoord('prop-start-y', member.startNodeId, 'y');

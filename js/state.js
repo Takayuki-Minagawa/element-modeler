@@ -1152,6 +1152,14 @@ export class AppState {
     return modelOps.splitIntersectingMembers(this, options);
   }
 
+  updateMembersEndConditions(ids, options = {}) {
+    return modelOps.updateMembersEndConditions(this, ids, options);
+  }
+
+  reverseMembers(ids) {
+    return modelOps.reverseMembers(this, ids);
+  }
+
   mirrorMembers(ids, options = {}) {
     return modelOps.mirrorMembers(this, ids, options);
   }
