@@ -11,7 +11,7 @@ import { supportTool } from './tools/support.js';
 
 import { MEMBER_SPLIT_TOLERANCE_MM, PICK_TOLERANCE_PX, WIDE_PICK_TOLERANCE_PX } from './constants.js';
 import { segmentParameter } from './geometry-utils.js';
-import { applySnap } from './grid.js';
+import { resolveSnap } from './grid.js';
 import { t } from './i18n.js';
 
 function projectSplitPointTarget(member) {
@@ -135,6 +135,7 @@ export class ToolManager {
     this._splitPointMemberId = null;
     this._splitPointPreviousTool = null;
     this.canvas2d.preview = null;
+    this.canvas2d.snapIndicator = null;
     if (restoreTool && this.state.currentTool === 'splitPoint') {
       this.state.currentTool = previousTool;
     }
@@ -161,6 +162,7 @@ export class ToolManager {
     this._isDragging = false;
     this._marqueeStart = null;
     this.canvas2d.marquee = null;
+    this.canvas2d.snapIndicator = null;
     this.onUpdate();
     return true;
   }
@@ -169,7 +171,10 @@ export class ToolManager {
   setPanMode(active) {
     this.cancelPan();
     this.panMode = Boolean(active);
-    if (this.panMode) this.cancelDrag();
+    if (this.panMode) {
+      this.canvas2d.snapIndicator = null;
+      this.cancelDrag();
+    }
     this._updatePanCursor();
     this.callbacks?.onPanModeChange?.(this.panMode);
   }
@@ -197,6 +202,9 @@ export class ToolManager {
     el.addEventListener('mouseup', e => this._onMouseUp(e));
     el.addEventListener('wheel', e => this._onWheel(e), { passive: false });
     el.addEventListener('contextmenu', e => e.preventDefault());
+    el.addEventListener('mouseleave', () => {
+      if (this.canvas2d.snapIndicator) this.canvas2d.snapIndicator = null;
+    });
 
     window.addEventListener('keydown', e => this._onKeyDown(e));
     window.addEventListener('keyup', e => this._onKeyUp(e));
@@ -224,12 +232,21 @@ export class ToolManager {
     return this.canvas2d.screenToWorld(sx, sy);
   }
 
-  _getSnappedPos(e) {
+  _getSnapResult(e, options = {}) {
     const world = this._getWorldPos(e);
-    if (e.shiftKey && this._memberStart) {
-      return this._constrainAngle(this._memberStart, world);
+    if (e.shiftKey && this._memberStart && this.state.currentTool === 'member') {
+      const p = this._constrainAngle(this._memberStart, world);
+      return { x: p.x, y: p.y, kind: 'free' };
     }
-    return applySnap(world.x, world.y, this.state, this.canvas2d.camera);
+    return resolveSnap(world.x, world.y, this.state, this.canvas2d.camera, options);
+  }
+
+  _getSnappedPos(e) {
+    const resolved = this._getSnapResult(e);
+    if (resolved.nodeId !== undefined) {
+      return { x: resolved.x, y: resolved.y, nodeId: resolved.nodeId };
+    }
+    return { x: resolved.x, y: resolved.y };
   }
 
   // Pick tolerance in world units (mm), derived from a screen-px tolerance.
@@ -330,9 +347,21 @@ export class ToolManager {
       return;
     }
 
-    if (this.panMode || this._spaceDown) return;
+    if (this.panMode || this._spaceDown) {
+      this.canvas2d.snapIndicator = null;
+      return;
+    }
 
     const tool = this.state.currentTool;
+
+    if (tool !== 'select') {
+      if (this.state.settings.snap) {
+        const resolved = this._getSnapResult(e);
+        this.canvas2d.snapIndicator = resolved.kind === 'free' ? null : resolved;
+      } else {
+        this.canvas2d.snapIndicator = null;
+      }
+    }
 
     if (tool === 'splitPoint') {
       this._splitPointMove(e);
@@ -456,6 +485,7 @@ export class ToolManager {
     this._measureStart = null;
     this.canvas2d.preview = null;
     this.canvas2d.measure = null;
+    this.canvas2d.snapIndicator = null;
   }
 
   // Public input path for the coordinate form; never fabricates mouse events.

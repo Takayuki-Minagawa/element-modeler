@@ -21,6 +21,7 @@ export function createDefaultSettings() {
   return {
     gridSize: GRID_SIZE_DEFAULT,
     snap: true,
+    snapMidpoint: true,
     wallDisplayOffset: WALL_DISPLAY_OFFSET_MM,
     showSupports: true,
     widePick: false,
@@ -61,6 +62,7 @@ export function normalizeSettings(raw) {
   settings.memberTypeFilter = normalizeMemberTypeFilter(settings.memberTypeFilter);
   settings.sectionFilter = sanitizeText(settings.sectionFilter) || 'all';
   settings.displayPreset = normalizeDisplayPreset(settings.displayPreset);
+  settings.snapMidpoint = settings.snapMidpoint !== false;
   settings.gridSize = normalizeGridSize(settings.gridSize);
   settings.showAxes = settings.showAxes !== false;
   settings.showUnderlay = settings.showUnderlay !== false;
